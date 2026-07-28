@@ -955,6 +955,25 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
             r"(function() {{
                 var ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 
+                // Per W3C §13.2.1 (JSON clone), a returned Element becomes a web
+                // element reference. The node is stashed at the same
+                // window['__wd_el_<id>'] location the Rust ElementStore derives
+                // from the id, and the server registers every id found in the
+                // result (see handlers/script.rs), so element commands can
+                // resolve references minted here.
+                function mintElementRef(value) {{
+                    var id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+                        ? crypto.randomUUID()
+                        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {{
+                            var r = (Math.random() * 16) | 0;
+                            return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);
+                        }});
+                    window['__wd_el_' + id.replace(/-/g, '')] = value;
+                    var ref = {{}};
+                    ref[ELEMENT_KEY] = id;
+                    return ref;
+                }}
+
                 function serializeValue(value) {{
                     if (value === null || value === undefined) return null;
                     if (typeof value === 'boolean') return value;
@@ -971,7 +990,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                     }}
                     if (typeof value === 'object') {{
                         if (value[ELEMENT_KEY]) return value;
-                        if (value && value.nodeType && value.nodeType === 1) return null;
+                        if (value.nodeType === 1) return mintElementRef(value);
                         var result = {{}};
                         for (var key in value) {{
                             if (value.hasOwnProperty(key)) {{
