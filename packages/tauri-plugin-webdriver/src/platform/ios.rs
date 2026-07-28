@@ -189,7 +189,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for IOSExecutor<R> {
                 return true;
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
 
         // Take full screenshot (element clipping can be added later)
         self.take_screenshot().await

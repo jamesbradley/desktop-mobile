@@ -326,7 +326,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for LinuxExecutor<R> {
                 return true;
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
 
         self.take_screenshot().await
     }

@@ -422,7 +422,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for MacOSExecutor<R> {
                 }};
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
 
         self.take_screenshot().await
     }

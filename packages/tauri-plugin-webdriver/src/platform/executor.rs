@@ -141,6 +141,27 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
     /// Execute JavaScript and return the result as JSON
     async fn evaluate_js(&self, script: &str) -> Result<Value, WebDriverErrorResponse>;
 
+    /// Execute a driver-injected script whose failure modes are part of the
+    /// WebDriver protocol (`stale element reference`, `no such shadow root`, …).
+    ///
+    /// The script is wrapped in an in-page try/catch so an expected failure is
+    /// returned in-band instead of thrown as an uncaught page exception. That
+    /// matters twice over:
+    ///
+    /// - An uncaught throw from an injected script is reported to the page
+    ///   (`window` `error` event) as well as to the evaluation's completion
+    ///   handler. The application under test observes an error it did not
+    ///   cause — an Angular/React/Vue global error handler will treat a routine
+    ///   stale-element probe as an application crash.
+    /// - How much of the thrown message survives to the Rust side differs per
+    ///   webview (WebView2 swallows the exception entirely and yields `null`),
+    ///   so mapping the message to its W3C error code is unreliable. In-band
+    ///   transport round-trips the message verbatim on every platform.
+    async fn evaluate_guarded_js(&self, script: &str) -> Result<Value, WebDriverErrorResponse> {
+        let result = self.evaluate_js(&guard_injected_script(script)).await?;
+        unguard_injected_result(&result)
+    }
+
     // =========================================================================
     // Navigation
     // =========================================================================
@@ -265,7 +286,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return false;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -291,7 +312,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return count;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_usize_value(&result)
     }
 
@@ -306,7 +327,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return el.textContent || '';
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_string_value(&result)
     }
 
@@ -321,7 +342,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return el.tagName.toLowerCase();
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_string_value(&result)
     }
 
@@ -365,7 +386,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return el.getAttribute('{escaped_name}');
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
 
         if let Some(value) = result.get("value") {
             if value.is_null() {
@@ -394,7 +415,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return el['{escaped_name}'];
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_value(&result)
     }
 
@@ -414,7 +435,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return window.getComputedStyle(el).getPropertyValue('{escaped_prop}');
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_string_value(&result)
     }
 
@@ -435,7 +456,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }};
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
 
         if let Some(value) = result.get("value") {
             return Ok(ElementRect {
@@ -467,7 +488,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }};
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
 
         let value = result
             .get("value")
@@ -497,7 +518,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return style.display !== 'none' && style.visibility !== 'hidden' && el.offsetParent !== null;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -512,7 +533,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return !el.disabled;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -533,7 +554,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return false;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -555,7 +576,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return true;
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
         Ok(())
     }
 
@@ -588,7 +609,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return true;
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
         Ok(())
     }
 
@@ -635,7 +656,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return true;
             }})()"
         );
-        self.evaluate_js(&script).await?;
+        self.evaluate_guarded_js(&script).await?;
         Ok(())
     }
 
@@ -748,7 +769,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return roleMap[tag] || '';
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_string_value(&result)
     }
 
@@ -822,7 +843,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return el.textContent ? el.textContent.trim() : '';
             }})()"#
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_string_value(&result)
     }
 
@@ -851,7 +872,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return false;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -876,7 +897,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return false;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_bool_value(&result)
     }
 
@@ -901,7 +922,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 return count;
             }})()"
         );
-        let result = self.evaluate_js(&script).await?;
+        let result = self.evaluate_guarded_js(&script).await?;
         extract_usize_value(&result)
     }
 
@@ -1626,7 +1647,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                         return true;
                     }})()"
                 );
-                self.evaluate_js(&script).await?;
+                self.evaluate_guarded_js(&script).await?;
                 Ok(())
             }
         }
@@ -1783,6 +1804,51 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
 // =============================================================================
 
 /// Extract string value from JavaScript result
+/// Key carrying a successful guarded-script result. Distinctively named so a
+/// script result that is itself an object can never be mistaken for the guard
+/// envelope — the envelope is always the top-level value, the payload sits
+/// under this key.
+const GUARD_OK_KEY: &str = "__wd_guard_ok";
+/// Key carrying the message of an exception caught by the guard wrapper.
+const GUARD_ERROR_KEY: &str = "__wd_guard_error";
+
+/// Wrap a driver-injected script expression (an IIFE) so any exception it
+/// throws is caught in-page and returned as data. See
+/// [`PlatformExecutor::evaluate_guarded_js`] for why uncaught throws are not
+/// an acceptable error channel.
+fn guard_injected_script(script: &str) -> String {
+    format!(
+        r"(function() {{
+            try {{
+                return {{ {GUARD_OK_KEY}: {script} }};
+            }} catch (e) {{
+                return {{ {GUARD_ERROR_KEY}: (e && e.message) ? e.message : String(e) }};
+            }}
+        }})()"
+    )
+}
+
+/// Unwrap the guard envelope produced by [`guard_injected_script`], preserving
+/// the `{"success": true, "value": …}` shape `evaluate_js` returns so the
+/// `extract_*` helpers keep working unchanged. A caught message is mapped to
+/// its W3C error code by `WebDriverErrorResponse::javascript_error`. A missing
+/// payload key means the script returned `undefined`, which serialises to
+/// `null` per the WebDriver JSON mapping.
+fn unguard_injected_result(result: &Value) -> Result<Value, WebDriverErrorResponse> {
+    let inner = result.get("value");
+    if let Some(message) = inner
+        .and_then(|v| v.get(GUARD_ERROR_KEY))
+        .and_then(Value::as_str)
+    {
+        return Err(WebDriverErrorResponse::javascript_error(message, None));
+    }
+    let ok = inner
+        .and_then(|v| v.get(GUARD_OK_KEY))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(serde_json::json!({ "success": true, "value": ok }))
+}
+
 fn extract_string_value(result: &Value) -> Result<String, WebDriverErrorResponse> {
     if let Some(success) = result.get("success").and_then(Value::as_bool) {
         if success {
@@ -1994,4 +2060,69 @@ fn webdriver_cookie_to_tauri(cookie: &Cookie) -> TauriCookie<'static> {
     }
 
     builder.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The evaluate_js result shape every platform produces on success.
+    fn eval_result(value: Value) -> Value {
+        serde_json::json!({ "success": true, "value": value })
+    }
+
+    #[test]
+    fn guarded_script_wraps_expression_in_try_catch() {
+        let wrapped = guard_injected_script("(function() { return 42; })()");
+        assert!(wrapped.contains("try"));
+        assert!(wrapped.contains("catch"));
+        assert!(wrapped.contains(GUARD_OK_KEY));
+        assert!(wrapped.contains(GUARD_ERROR_KEY));
+        assert!(wrapped.contains("(function() { return 42; })()"));
+    }
+
+    #[test]
+    fn unguard_passes_ok_value_through_in_eval_shape() {
+        let result = eval_result(serde_json::json!({ GUARD_OK_KEY: "some text" }));
+        let unguarded = unguard_injected_result(&result).expect("ok result");
+        assert_eq!(unguarded, eval_result(Value::String("some text".into())));
+        // extract_* helpers must keep working on the unguarded shape
+        assert_eq!(extract_string_value(&unguarded).unwrap(), "some text");
+    }
+
+    #[test]
+    fn unguard_maps_caught_stale_element_to_w3c_error() {
+        let result = eval_result(serde_json::json!({ GUARD_ERROR_KEY: "stale element reference" }));
+        let err = unguard_injected_result(&result).expect_err("caught error");
+        assert_eq!(err.error, "stale element reference");
+    }
+
+    #[test]
+    fn unguard_maps_caught_no_such_shadow_root_to_w3c_error() {
+        let result = eval_result(serde_json::json!({ GUARD_ERROR_KEY: "no such shadow root" }));
+        let err = unguard_injected_result(&result).expect_err("caught error");
+        assert_eq!(err.error, "no such shadow root");
+    }
+
+    #[test]
+    fn unguard_treats_undefined_script_result_as_null() {
+        // A script returning undefined serialises to an envelope whose payload
+        // key the webview dropped (undefined has no JSON representation).
+        let result = eval_result(serde_json::json!({}));
+        let unguarded = unguard_injected_result(&result).expect("ok result");
+        assert_eq!(unguarded, eval_result(Value::Null));
+    }
+
+    #[test]
+    fn unguard_does_not_mistake_nested_keys_for_the_envelope() {
+        // The envelope is always the top-level value; a payload object that
+        // happens to contain the guard keys one level down is data.
+        let payload = serde_json::json!({ GUARD_OK_KEY: { GUARD_ERROR_KEY: "not an error" } });
+        let result = eval_result(payload);
+        let unguarded = unguard_injected_result(&result).expect("ok result");
+        assert_eq!(
+            unguarded,
+            eval_result(serde_json::json!({ GUARD_ERROR_KEY: "not an error" }))
+        );
+    }
 }

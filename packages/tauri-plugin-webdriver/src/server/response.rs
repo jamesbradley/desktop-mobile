@@ -95,6 +95,12 @@ impl WebDriverErrorResponse {
         if message.contains("stale element reference") {
             return Self::stale_element_reference();
         }
+        if message.contains("no such shadow root") {
+            return Self::no_such_shadow_root();
+        }
+        if message.contains("no such frame") {
+            return Self::no_such_frame();
+        }
 
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -237,5 +243,19 @@ mod tests {
         let err = WebDriverErrorResponse::stale_element_reference();
         assert_eq!(err.status, StatusCode::NOT_FOUND);
         assert_eq!(err.error, "stale element reference");
+    }
+
+    #[test]
+    fn javascript_error_maps_no_such_shadow_root() {
+        let err = WebDriverErrorResponse::javascript_error("no such shadow root", None);
+        assert_eq!(err.status, StatusCode::NOT_FOUND);
+        assert_eq!(err.error, "no such shadow root");
+    }
+
+    #[test]
+    fn javascript_error_maps_no_such_frame() {
+        let err = WebDriverErrorResponse::javascript_error("no such frame", None);
+        assert_eq!(err.status, StatusCode::NOT_FOUND);
+        assert_eq!(err.error, "no such frame");
     }
 }
